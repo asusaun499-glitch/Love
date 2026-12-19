@@ -1,0 +1,745 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>bouquet</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Prompt:wght@600&display=swap" rel="stylesheet">
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+body{font-variant-ligatures:none;font-feature-settings:"liga" 0,"calt" 0}
+#stage{position:absolute;left:0;top:0;width:1080px;height:1920px;background:#0c0805;transform-origin:0 0;overflow:hidden}
+#art{position:absolute;left:0;top:0;width:1080px;height:1180px}
+#tag{position:absolute;left:56px;top:1192px;font:500 27px "JetBrains Mono",monospace;color:#e9d3b4;white-space:pre}
+#panel{position:absolute;left:0;top:1258px;width:1080px;height:662px;overflow:hidden;margin:0;padding:0;
+  font:400 22px/30px "JetBrains Mono",monospace;color:#d9c4a6;white-space:pre}
+#panel .r{height:30px}
+#panel .n{display:inline-block;width:120px;box-sizing:border-box;text-align:right;padding-right:54px;color:#5e4c3e}
+#panel .k{color:#e5894a}#panel .f{color:#efc77a}#panel .s{color:#c4a882}
+#panel .d{color:#f0a87a}#panel .c{color:#6f5d4d}#panel .p{color:#9b7f66}
+#panel .cur{display:inline-block;width:11px;height:24px;background:#e9d3b4;vertical-align:-5px}
+</style>
+<script type="importmap">
+{"imports":{"three":"https://unpkg.com/three@0.170.0/build/three.module.js","three/addons/":"https://unpkg.com/three@0.170.0/examples/jsm/"}}
+</script>
+</head>
+<body>
+<div id="stage">
+  <canvas id="art" width="1080" height="1180"></canvas>
+  <div id="tag"></div>
+  <pre id="panel"></pre>
+</div>
+<script type="module" id="main">
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+const CONFIG = {
+  text: 'i love u',
+  tulips: ['#f2b9c6', '#f3a1ba', '#e46f92', '#f6efe7', '#f7eee9'],
+  paper: '#f1e4cb',
+  bow: '#f6f0e8',
+  rope: '#8a5a34',
+  name: ''
+};
+
+// ---------- helpers ----------
+const DUR = 40, ASM = 26, SP0 = 9.6, TURN = -1.75, C = 6, COLS = 180, ROWS = 197;
+const rn = i => { const s = Math.sin(i * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); };
+const cl = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
+const pr = (t, a, b) => cl((t - a) / (b - a));
+const ss = (a, b, x) => { const u = cl((x - a) / (b - a)); return u * u * (3 - 2 * u); };
+const eo = u => 1 - Math.pow(1 - u, 3);
+const eio = u => u < 0.5 ? 4 * u * u * u : 1 - Math.pow(-2 * u + 2, 3) / 2;
+const lerp = (a, b, u) => a + (b - a) * u;
+const mod = (v, m) => ((v % m) + m) % m;
+const SRGB = THREE.SRGBColorSpace;
+const MSG = CONFIG.text.slice(0, 12);
+function lift(hex) {
+  const c = new THREE.Color(hex), h = {};
+  c.getHSL(h, SRGB);
+  if (h.l < 0.35) c.setHSL(h.h, h.s, 0.35, SRGB);
+  return c;
+}
+const PAPER = lift(CONFIG.paper), BOW = lift(CONFIG.bow), ROPE = new THREE.Color(CONFIG.rope);
+const TUL = CONFIG.tulips.map(lift);
+const WHITE = new THREE.Color(0xffffff);
+
+const zoom = t => eio(pr(t, 30, 32.3)) * (1 - eio(pr(t, 34.6, 36.9)));
+// calibrate spin speed so the bouquet completes exactly one turn when the zoom peaks
+let SPINK = 0;
+{ let tot = 0; for (let x = SP0; x < 32.3; x += 0.05) tot += ss(SP0, SP0 + 1.8, x) * (1 - zoom(x)) * 0.05; SPINK = 2 * Math.PI / tot; }
+function spin(t) {
+  let s = 0;
+  for (let x = SP0; x < t; x += 0.05)
+    s += SPINK * ss(SP0, SP0 + 1.8, x) * (1 - zoom(x)) * Math.min(0.05, t - x);
+  return s;
+}
+
+// ---------- renderers, scene, lights ----------
+const W = 720, H = 788;
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(1); renderer.setSize(W, H, false);
+renderer.setClearColor(0x000000, 0);
+renderer.outputColorSpace = SRGB;
+renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+const renderer2 = new THREE.WebGLRenderer({ antialias: false });
+renderer2.setPixelRatio(1); renderer2.setSize(W, H, false);
+renderer2.setClearColor(0x000000, 1);
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(28, COLS / ROWS, 0.05, 50);
+camera.position.set(0, 0.52 + 2.95 * 0.42, 2.95 * 0.93);
+camera.lookAt(0, 0.52, 0);
+camera.updateMatrixWorld(true);
+const envTex = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
+scene.environment = envTex; scene.environmentIntensity = 0.4;
+scene.add(new THREE.HemisphereLight(0xfff3e4, 0x3a2a20, 1.0));
+const key = new THREE.DirectionalLight(0xfff0dc, 3.4);
+key.position.set(-1.6, 2.4, 2.2); key.castShadow = true;
+key.shadow.mapSize.set(1024, 1024); key.shadow.bias = -0.002; key.shadow.normalBias = 0.01;
+Object.assign(key.shadow.camera, { left: -0.8, right: 0.8, top: 0.8, bottom: -0.8, near: 0.5, far: 6 });
+key.target.position.set(0, 0.5, 0); scene.add(key, key.target);
+const rim = new THREE.DirectionalLight(0xffc89a, 0.9); rim.position.set(1.8, 1.2, -1.5);
+const fill = new THREE.DirectionalLight(0xffe8d6, 0.35); fill.position.set(1.5, 0.2, 2.5);
+const back = new THREE.DirectionalLight(0xffc56a, 2.6); back.position.set(0.2, 1.8, -2.4);
+const glowL = new THREE.PointLight(0xffd27a, 1.4, 4); glowL.position.set(0, 0.9, -0.9);
+scene.add(rim, fill, back, glowL);
+
+const root = new THREE.Group(); scene.add(root);
+const reg = [];
+function add(parent, mesh, id) {
+  mesh.userData.mat = mesh.material; mesh.userData.id = id;
+  const basic = mesh.material.isMeshBasicMaterial;
+  mesh.castShadow = !basic; mesh.receiveShadow = !basic;
+  reg.push(mesh); parent.add(mesh); return mesh;
+}
+function geo(P, K, I) {
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(K, 3));
+  g.setIndex(I); g.computeVertexNormals(); return g;
+}
+
+// ---------- paper ----------
+const coneR = y => 0.05 + 0.55 * Math.max(0, y - 0.19) + 0.11 * Math.pow(ss(0.42, 0.66, y), 2);
+const fold = (f, amp, ph) => (th, y) => amp * ss(0.2, 0.36, y) * (Math.abs(Math.sin(th * f / 2 + 4.5 * y + ph)) * 2 - 1.27) + 0.06 * ss(0.5, 0.66, y) * Math.sin(13 * th + 24 * y + ph);
+const crease = (f, ph) => (th, y) => ss(0.22, 0.34, y) * (1 - ss(0, 0.11, Math.abs(Math.sin(th * f / 2 + 4.5 * y + ph))));
+const scal = (ph, a = 0.028) => th => a * Math.sin(7 * th + ph) + 0.014 * Math.sin(13 * th + 2 * ph);
+const U = y => cl((y - 0.19) / 0.45);
+function sheet(o) {
+  const n = o.n || 200, m = o.m || 60, P = [], K = [], I = [];
+  for (let j = 0; j <= m; j++) {
+    const yy = o.y0 + (o.y1 - o.y0) * j / m, ta = o.a(yy), tb = o.b(yy);
+    for (let i = 0; i <= n; i++) {
+      const th = ta + (tb - ta) * i / n;
+      const y = Math.max(o.bot ? o.bot(th) : o.y0, Math.min(yy, o.top(th)));
+      const f = o.fold ? o.fold(th, y) : 0, cr = o.crease ? o.crease(th, y) : 0;
+      const rr = o.r(y) * (1 + f);
+      P.push(rr * Math.sin(th), y, rr * Math.cos(th));
+      const k = 0.9 + 0.1 * Math.sin(31 * th + 19 * y) * Math.sin(13 * y) - 0.25 * (1 - ss(0, 0.02, Math.min(i, n - i) / n)) + 2.6 * Math.min(0, f) - 0.32 * cr;
+      K.push(k, k, k);
+    }
+  }
+  for (let j = 0; j < m; j++) for (let i = 0; i < n; i++) {
+    const a = j * (n + 1) + i, b = a + 1, c = a + n + 1, d = c + 1;
+    I.push(a, c, b, b, c, d);
+  }
+  const g = geo(P, K, I), col = o.color || PAPER;
+  // triangle order makes normals point inward, so the outer skin is the back side
+  const outer = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: col, vertexColors: true, roughness: 0.92, side: THREE.BackSide, emissive: 0x2a2318 }));
+  const inner = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: col.clone().multiplyScalar(0.82), vertexColors: true, roughness: 0.95, side: THREE.FrontSide, emissive: 0x1a150e }));
+  add(root, outer, 1); add(root, inner, 1);
+}
+sheet({ y0: 0.20, y1: 0.74, a: () => 0.8, b: () => 2 * Math.PI - 0.8, top: th => 0.735 + scal(0.4, 0.034)(th), r: y => coneR(y) * 0.97, fold: fold(8, 0.06, 0.7), crease: crease(8, 0.7), color: PAPER.clone().lerp(WHITE, 0.3) });
+sheet({ y0: 0.19, y1: 0.70, a: () => -2.7, b: () => 2.7, top: th => 0.64 + scal(1.9)(th), r: coneR, fold: fold(6, 0.08, 1.3), crease: crease(6, 1.3) });
+sheet({ y0: 0.19, y1: 0.68, a: () => -2.5, b: y => 0.55 - 0.85 * U(y), top: th => 0.61 + scal(3.1)(th), r: y => coneR(y) * 1.045, fold: fold(5, 0.08, 2.4), crease: crease(5, 2.4) });
+sheet({ y0: -0.04, y1: 0.215, n: 220, m: 30, a: () => -Math.PI, b: () => Math.PI, top: () => 0.215,
+  bot: th => -0.035 + 0.018 * Math.sin(5 * th) + 0.01 * Math.sin(11 * th),
+  r: y => 0.05 + 0.062 * Math.pow(1 - ss(-0.02, 0.2, y), 1.3),
+  fold: (th, y) => 0.11 * (1 - ss(0.02, 0.19, y)) * (Math.abs(Math.sin(8 * th + 3 * y)) * 2 - 1.27) });
+{
+  const cg = new THREE.CircleGeometry(0.1, 40); cg.rotateX(-Math.PI / 2);
+  const cap = new THREE.Mesh(cg, new THREE.MeshStandardMaterial({ color: PAPER.clone().multiplyScalar(0.82), side: THREE.DoubleSide }));
+  cap.position.y = -0.03; add(root, cap, 1);
+}
+
+// ---------- tulips ----------
+const PICK = [3,1,4,0,2,3,1,4,0,3,2,1,4,3,0,1,2,4,3,0,1,3,4,2,0,3,1,4,0,2,3,1,4,0];
+const BASEC = new THREE.Color('#efe6cf');
+function petal(acc, base, half, tipH, rad, deep, col) {
+  const nu = 12, nv = 18, off = acc.P.length / 3, h = {};
+  col.getHSL(h, SRGB);
+  const dark = col.clone().setHSL(h.h, Math.min(1, h.s + 0.1), h.l * 0.75, SRGB);
+  const light = col.clone().lerp(WHITE, 0.75);
+  for (let j = 0; j <= nv; j++) {
+    const v = j / nv;
+    for (let i = 0; i <= nu; i++) {
+      const u = -1 + 2 * i / nu, au = Math.abs(u);
+      const w = half * (1 - 0.78 * Math.pow(ss(0.7, 1, v), 1.3)) * (0.6 + 0.4 * Math.sin(Math.PI * Math.min(1, 0.25 + v)));
+      const th = base + u * w;
+      const r = rad * (0.35 + 0.75 * Math.sin(Math.PI * (0.1 + 0.62 * v)) - 0.3 * v * v * v) * (1 + 0.05 * u * u);
+      const y = tipH * v * (1 - 0.05 * u * u);
+      acc.P.push(r * Math.sin(th), y, r * Math.cos(th));
+      const edge = Math.max(Math.pow(au, 1.8), 0.9 * ss(0.6, 1, v)), vein = 0.5 + 0.5 * Math.cos(13 * u + 3 * v);
+      const c = col.clone().lerp(dark, (1 - au) * ss(0.15, 0.55, v) * (1 - v) * 0.9 * deep).lerp(light, 0.6 * edge).lerp(BASEC, 0.85 * (1 - ss(0.02, 0.24, v)));
+      const k = (0.93 + 0.1 * vein) * (1 - 0.62 * ss(0.78, 1, au)) * (1 - 0.3 * ss(0.9, 1, v));
+      acc.K.push(c.r * k, c.g * k, c.b * k);
+    }
+  }
+  for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) {
+    const a = off + j * (nu + 1) + i, b = a + 1, c = a + nu + 1, d = c + 1;
+    acc.I.push(a, c, b, b, c, d);
+  }
+}
+const FG = [];
+for (let ci = 0; ci < 5; ci++) {
+  FG[ci] = [];
+  for (let vi = 0; vi < 3; vi++) {
+    const acc = { P: [], K: [], I: [] };
+    for (let p = 0; p < 6; p++) {
+      const base = p * 2 * Math.PI / 6 + vi * 0.4 + (rn(p + 7 * vi + 3 * ci) - 0.5) * 0.15;
+      if (p % 2 === 0) petal(acc, base, 1.22, 0.18, 0.066, 1, TUL[ci]);
+      else petal(acc, base, 1.05, 0.172, 0.06, 0.6, TUL[ci]);
+    }
+    FG[ci][vi] = geo(acc.P, acc.K, acc.I);
+  }
+}
+const petalMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.42, side: THREE.DoubleSide });
+const lineMat = new THREE.MeshBasicMaterial({ color: 0x6a3a40, side: THREE.FrontSide });
+const stemMat = new THREE.MeshStandardMaterial({ color: 0x4f8f3e, roughness: 0.62 });
+const NF = 34, flowers = [];
+const domeP = (yf, az) => {
+  const ce = Math.sqrt(1 - yf * yf);
+  const p = new THREE.Vector3(0.42 * ce * Math.sin(az), 0.66 + 0.33 * yf, 0.42 * ce * Math.cos(az));
+  const n = new THREE.Vector3(p.x / 0.1764, (p.y - 0.66) / 0.1089, p.z / 0.1764).normalize();
+  return { p, n };
+};
+const Yax = new THREE.Vector3(0, 1, 0);
+for (let i = 0; i < NF; i++) {
+  const yf = 1 - ((i + 0.5) / NF) * 0.96, az = 2.39996 * i + 0.35;
+  const { p, n } = domeP(yf, az);
+  const pos = p.clone().addScaledVector(n, -0.03 + (rn(5.3 * i) - 0.5) * 0.07);
+  const dir = n.clone().multiplyScalar(0.42).add(new THREE.Vector3((rn(7.1 * i) - 0.5) * 0.35, 0.95, 0.22 + (rn(8.3 * i) - 0.5) * 0.3)).normalize();
+  const g = new THREE.Group();
+  g.position.copy(pos); g.quaternion.setFromUnitVectors(Yax, dir); g.rotateY(rn(i + 30) * 2 * Math.PI);
+  g.scale.setScalar((0.92 + rn(i + 20) * 0.16) * 1.16);
+  const gm = FG[PICK[i]][i % 3];
+  add(g, new THREE.Mesh(gm, petalMat), 2);
+  const og = new THREE.Group(); og.scale.setScalar(1.055); og.position.y = -0.004; g.add(og);
+  add(og, new THREE.Mesh(gm, lineMat), 2);
+  root.add(g); flowers.push(pos);
+  const s0 = new THREE.Vector3(p.x * 0.22, 0.42, p.z * 0.22), dv = pos.clone().sub(s0), len = dv.length();
+  const st = new THREE.Mesh(new THREE.CylinderGeometry(0.0085 * 0.9, 0.0085, len, 7), stemMat);
+  st.position.copy(s0).addScaledVector(dv, 0.5); st.quaternion.setFromUnitVectors(Yax, dv.normalize());
+  add(root, st, 3);
+}
+
+// ---------- leaves ----------
+const LA = new THREE.Color('#2c5a32'), LB = new THREE.Color('#4f8546');
+function blade(len, w, bend, twist) {
+  const P = [], K = [], I = [], nv = 17;
+  for (let j = 0; j < nv; j++) {
+    const v = j / (nv - 1);
+    for (let u = -1; u <= 1; u++) {
+      const ww = w * Math.sin(Math.PI * Math.min(1, 0.15 + 0.95 * v)) * (1 - 0.3 * v), a = twist * v;
+      P.push(u * ww * Math.cos(a), len * v, bend * v * v + u * ww * Math.sin(a) + Math.abs(u) * ww * 0.25);
+      const c = LA.clone().lerp(LB, 0.35 * v + (u === 0 ? 0.25 : 0));
+      K.push(c.r, c.g, c.b);
+    }
+  }
+  for (let j = 0; j < nv - 1; j++) for (let i = 0; i < 2; i++) {
+    const a = j * 3 + i, b = a + 1, c = a + 3, d = c + 1;
+    I.push(a, c, b, b, c, d);
+  }
+  return geo(P, K, I);
+}
+const leafMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7, side: THREE.DoubleSide });
+{
+  let kept = 0;
+  for (let i = 0; i < 40 && kept < 14; i++) {
+    const { p, n } = domeP(rn(4.7 * i) * 0.2, rn(2.9 * i) * 2 * Math.PI);
+    p.addScaledVector(n, -0.02);
+    if (flowers.some(f => f.distanceTo(p) <= 0.1)) continue;
+    kept++;
+    const g = new THREE.Group();
+    g.position.copy(p);
+    g.quaternion.setFromUnitVectors(Yax, n.clone().add(new THREE.Vector3(0, 0.55, 0)).normalize());
+    g.rotateY(rn(i + 30) * 2 * Math.PI);
+    add(g, new THREE.Mesh(blade(0.2 + rn(3.3 * i) * 0.1, 0.055, 0.03, rn(2.1 * i) - 0.5), leafMat), 3);
+    root.add(g);
+  }
+}
+
+// ---------- gypsophila ----------
+{
+  const NG = 420, im = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(0.0075, 0), new THREE.MeshStandardMaterial({ roughness: 0.8 }), NG);
+  const d = new THREE.Object3D(), c1 = new THREE.Color('#fffaf2'), c2 = new THREE.Color('#e4ecc0');
+  let k = 0;
+  for (let c = 0; k < NG; c++) {
+    const yf = 0.05 + rn(2.3 * c) * 0.85, a = rn(1.7 * c) * 2 * Math.PI, ce = Math.sqrt(1 - yf * yf);
+    const cx = 0.42 * 1.04 * ce * Math.sin(a), cy = 0.66 + 0.33 * 1.04 * yf, cz = 0.42 * 1.04 * ce * Math.cos(a);
+    for (let m = 0; m < 9 && k < NG; m++, k++) {
+      d.position.set(cx + (rn(c * 9 + m + 0.1) - 0.5) * 0.06, cy + (rn(c * 9 + m + 0.2) - 0.5) * 0.05, cz + (rn(c * 9 + m + 0.3) - 0.5) * 0.05);
+      d.updateMatrix(); im.setMatrixAt(k, d.matrix);
+      im.setColorAt(k, rn(k * 3.7) < 0.12 ? c2 : c1);
+    }
+  }
+  add(root, im, 5);
+}
+
+// ---------- bow ----------
+const bow = new THREE.Group(); bow.position.set(0, 0.19, 0); root.add(bow);
+const bowMat = new THREE.MeshStandardMaterial({ color: BOW, roughness: 0.32, metalness: 0.12, side: THREE.DoubleSide });
+const bowVC = new THREE.MeshStandardMaterial({ color: BOW, roughness: 0.32, metalness: 0.12, side: THREE.DoubleSide, vertexColors: true });
+add(bow, new THREE.Mesh(new THREE.CylinderGeometry(0.053, 0.05, 0.04, 48, 1, true), bowMat), 4);
+const ropeMat = new THREE.MeshStandardMaterial({ color: ROPE, roughness: 0.85 });
+for (const yy of [-0.026, 0.026]) {
+  const tm = new THREE.Mesh(new THREE.TorusGeometry(0.056, 0.0042, 6, 48), ropeMat);
+  tm.rotation.x = Math.PI / 2; tm.position.y = yy; add(bow, tm, 4);
+}
+function strip(pts, width, closed, segs, twist) {
+  const curve = new THREE.CatmullRomCurve3(pts, closed), P = [], K = [], I = [];
+  const Z = new THREE.Vector3(0, 0, 1);
+  for (let i = 0; i <= segs; i++) {
+    const u = Math.min(i / segs, closed ? 0.99999 : 1);
+    const p = curve.getPoint(u), tg = curve.getTangent(u);
+    const side = new THREE.Vector3().crossVectors(Z, tg).normalize().applyAxisAngle(tg, twist(u));
+    const w = width(u), k = 0.78 + 0.22 * Math.pow(Math.sin(Math.PI * u * (closed ? 2 : 1) + 0.6), 2);
+    const a = p.clone().addScaledVector(side, w / 2), b = p.clone().addScaledVector(side, -w / 2);
+    P.push(a.x, a.y, a.z, b.x, b.y, b.z); K.push(k, k, k, k * 0.8, k * 0.8, k * 0.8);
+  }
+  for (let i = 0; i < segs; i++) { const a = 2 * i; I.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
+  return geo(P, K, I);
+}
+const loops = new THREE.Group(); loops.position.set(0, 0.005, 0.05); bow.add(loops);
+for (const s of [-1, 1]) {
+  const lp = [];
+  for (let k = 0; k < 14; k++) {
+    const a = k * 2 * Math.PI / 14;
+    lp.push(new THREE.Vector3(s * (0.108 - 0.104 * Math.cos(a)), 0.014 + 0.031 * Math.sin(a) + 0.008 * (1 - Math.cos(a)), 0.03 - 0.0225 * (1 - Math.cos(a))));
+  }
+  add(loops, new THREE.Mesh(strip(lp, u => 0.04 + 0.012 * Math.sin(Math.PI * u), true, 120, () => 0), bowVC), 4);
+  const tp = [[0.008, -0.01, 0.03], [0.035, -0.09, 0.04], [0.075, -0.19, 0.035], [0.12, -0.3, 0.03]].map(a => new THREE.Vector3(s * a[0], a[1], a[2]));
+  add(loops, new THREE.Mesh(strip(tp, () => 0.042, false, 60, u => s * 0.35 * Math.sin(2.4 * u)), bowVC), 4);
+}
+{
+  const knot = new THREE.Mesh(new THREE.CapsuleGeometry(0.02, 0.018, 6, 12), bowMat);
+  knot.scale.z = 0.7; knot.position.z = 0.012; add(loops, knot, 4);
+}
+
+// ---------- falling petals ----------
+const NP = 32;
+const fall = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.03, 0.02), new THREE.MeshStandardMaterial({ roughness: 0.6, side: THREE.DoubleSide }), NP);
+{
+  const cc = ['#f4b6c8', '#fdf6f2', '#e58aa6'];
+  for (let j = 0; j < NP; j++) fall.setColorAt(j, new THREE.Color(cc[j % 3]));
+  add(scene, fall, 2); fall.castShadow = false; fall.receiveShadow = false;
+}
+const dummy = new THREE.Object3D();
+function update(t) {
+  root.rotation.y = TURN * (1 - eo(pr(t, 0.15, SP0))) + spin(t);
+  for (let j = 0; j < NP; j++) {
+    const born = ASM + 0.1 + rn(9.1 * j) * 1.6, age = Math.max(0, t - born), a = rn(2.1 * j) * 2 * Math.PI;
+    const out = (1 - Math.exp(-2.6 * age)) / 2.6 * (0.55 + rn(3.7 * j) * 0.75);
+    let x = Math.cos(a) * out * 1.05 + 0.05 * Math.sin(0.9 * t + j);
+    const z = Math.sin(a) * out * 0.5 + 0.12 * (rn(4.4 * j) - 0.3);
+    let y = 0.42 + Math.sin(2.3 * a) * out * 0.55 - 0.055 * age;
+    if (y < -0.2) { y = 1.15 - mod(-0.2 - y, 1.35); x = mod(mod(x + 0.75, 1.5) + 1.5, 1.5) - 0.75; }
+    dummy.position.set(x, y, z);
+    dummy.rotation.set(t * (0.8 + 1.6 * rn(j)) + j, t * (0.6 + 1.2 * rn(5 * j)) + 2 * j, j);
+    dummy.scale.setScalar(t < born ? 0 : (0.75 + rn(6.6 * j) * 0.6) * eo(pr(t, born, born + 0.2)));
+    dummy.updateMatrix(); fall.setMatrixAt(j, dummy.matrix);
+  }
+  fall.instanceMatrix.needsUpdate = true;
+}
+
+// ---------- 2D surfaces ----------
+const art = document.getElementById('art'), X = art.getContext('2d');
+const hc = document.createElement('canvas'); hc.width = 360; hc.height = 394;
+const hx = hc.getContext('2d', { willReadFrequently: true });
+const ic = document.createElement('canvas'); ic.width = W; ic.height = H;
+const ix = ic.getContext('2d', { willReadFrequently: true });
+const MONO = '"JetBrains Mono",monospace', PROMPT = 'Prompt,sans-serif';
+const P = MSG + ' ';
+
+function readMain() {
+  renderer.render(scene, camera);
+  hx.drawImage(renderer.domElement, 0, 0, 360, 394);
+  return hx.getImageData(0, 0, 360, 394).data;
+}
+const idMats = {};
+for (let k = 1; k <= 5; k++) idMats[k] = new THREE.MeshBasicMaterial({ color: new THREE.Color().setRGB(k * 40 / 255, 0, 0, SRGB), side: THREE.DoubleSide });
+function idPass() {
+  const env = scene.environment; scene.environment = null;
+  for (const m of reg) {
+    m.material = idMats[m.userData.id];
+    if (m.isInstancedMesh) { m.userData.ic = m.instanceColor; m.instanceColor = null; }
+  }
+  renderer2.render(scene, camera);
+  ix.drawImage(renderer2.domElement, 0, 0, W, H);
+  const data = ix.getImageData(0, 0, W, H).data;
+  for (const m of reg) {
+    m.material = m.userData.mat;
+    if (m.isInstancedMesh) m.instanceColor = m.userData.ic;
+  }
+  scene.environment = env;
+  return data;
+}
+const RANK = { 2: 5, 5: 4, 4: 3, 3: 2, 1: 1 };
+function matAt(d, q, r) {
+  let best = 1, br = 0;
+  for (const dy of [-1, 2, 4]) for (const dx of [-1, 2, 4]) {
+    const x = q * 4 + dx, y = r * 4 + dy;
+    if (x < 0 || y < 0 || x >= W || y >= H) continue;
+    const v = d[(y * W + x) * 4], k = Math.round(v / 40);
+    if (k >= 1 && k <= 5 && Math.abs(v - 40 * k) < 8 && RANK[k] > br) { br = RANK[k]; best = k; }
+  }
+  return best;
+}
+function cellAvg(d, q, r, out) {
+  const i0 = (r * 2 * 360 + q * 2) * 4, o = [i0, i0 + 4, i0 + 1440, i0 + 1444];
+  let sa = 0, R = 0, G = 0, B = 0;
+  for (const i of o) { const a = d[i + 3]; sa += a; R += d[i] * a; G += d[i + 1] * a; B += d[i + 2] * a; }
+  if (sa === 0) { out[3] = 0; return; }
+  out[0] = R / sa; out[1] = G / sa; out[2] = B / sa; out[3] = sa / 1020;
+}
+
+// ---------- assembly timing ----------
+let R0 = 0, R1 = 0, TIMES = [], FOC = { x: 540, y: 500 };
+let F1 = null, F2 = null;
+function field(q, r, m) { const i = r * COLS + q; return m === 2 ? F2[i] : F1[i]; }
+function fieldRaw(q, r, m) {
+  const kv = 1 - cl((r - R0) / Math.max(1, R1 - R0));
+  const blob = m === 2 ? rn(Math.floor(6 * q / 40) * 7 + Math.floor(6 * r / 40) * 13) - 0.5 : 0;
+  const u = cl(kv + Math.abs(6 * q - 540) / 1080 * 0.05 + blob * 0.04 + (rn(3.1 * q + 0.37 * r) - 0.5) * 0.035);
+  const e = x => 0.5 - 0.5 * Math.cos(Math.PI * x), s0 = e(0.18);
+  return 0.35 + (ASM - 0.85) * (e(0.18 + 0.82 * u) - s0) / (1 - s0);
+}
+function setup() {
+  const rot = root.rotation.y;
+  root.rotation.y = 0; root.updateMatrixWorld(true); update(0); root.rotation.y = 0; root.updateMatrixWorld(true);
+  const d = readMain(), id = idPass(), tmp = [0, 0, 0, 0], cs = [];
+  R0 = 1e9; R1 = -1;
+  for (let r = 0; r < ROWS; r++) for (let q = 0; q < COLS; q++) {
+    cellAvg(d, q, r, tmp);
+    if (tmp[3] >= 0.38) { cs.push(q, r); R0 = Math.min(R0, r); R1 = Math.max(R1, r); }
+  }
+  F1 = new Float32Array(COLS * ROWS); F2 = new Float32Array(COLS * ROWS);
+  for (let r = 0; r < ROWS; r++) for (let q = 0; q < COLS; q++) { F1[r * COLS + q] = fieldRaw(q, r, 0); F2[r * COLS + q] = fieldRaw(q, r, 2); }
+  for (let i = 0; i < cs.length; i += 2) TIMES.push(field(cs[i], cs[i + 1], matAt(id, cs[i], cs[i + 1])));
+  TIMES.sort((a, b) => a - b);
+  let bs = -1e9, bp = null;
+  for (const p of flowers) {
+    const s = 2 * p.z - 1.5 * Math.abs(p.x) - 2 * Math.abs(p.y - 0.86);
+    if (s > bs) { bs = s; bp = p; }
+  }
+  const v = bp.clone().add(new THREE.Vector3(0, 0.07, 0)).project(camera);
+  FOC = { x: (v.x * 0.5 + 0.5) * COLS * C, y: (0.5 - v.y * 0.5) * ROWS * C };
+  root.rotation.y = rot;
+}
+
+// ---------- background ----------
+const bgc = document.createElement('canvas'); bgc.width = 270; bgc.height = 295;
+const B = bgc.getContext('2d');
+function bg(t) {
+  const cx = 540, cy = 440, br = 0.88 + 0.12 * Math.sin(1.3 * t), on = 0.6 + 0.4 * ss(0.2, 3.5, t);
+  // glow, beams and bokeh are soft, so they are drawn at quarter resolution (cheap blur) and scaled up
+  B.setTransform(0.25, 0, 0, 0.25, 0, 0); B.globalAlpha = 1; B.filter = 'none';
+  B.globalCompositeOperation = 'source-over'; B.fillStyle = '#0a0604'; B.fillRect(0, 0, 1080, 1180);
+  B.globalCompositeOperation = 'lighter';
+  let g = B.createRadialGradient(cx, cy, 0, cx, cy, 820);
+  g.addColorStop(0, `rgba(255,238,200,${0.95 * br * on})`);
+  g.addColorStop(0.2, `rgba(250,200,110,${0.7 * br * on})`);
+  g.addColorStop(0.5, `rgba(214,134,52,${0.52 * br * on})`);
+  g.addColorStop(0.72, `rgba(130,66,18,${0.3 * on})`);
+  g.addColorStop(0.9, `rgba(60,28,8,${0.12 * on})`);
+  g.addColorStop(1, 'rgba(0,0,0,0)');
+  B.fillStyle = g; B.fillRect(0, 0, 1080, 1180);
+  B.filter = 'blur(4px)';
+  for (let i = 0; i < 12; i++) {
+    const ang = i * 2 * Math.PI / 12 + 0.035 * t + rn(i) * 0.25, hw = 0.035 + rn(3 * i) * 0.05, L = 760 + rn(5 * i) * 260;
+    const a = (0.1 + 0.1 * rn(7 * i)) * on * (0.7 + 0.3 * Math.sin(0.6 * t + 1.9 * i));
+    const lg = B.createLinearGradient(cx, cy, cx + Math.cos(ang) * L, cy + Math.sin(ang) * L);
+    lg.addColorStop(0, `rgba(255,224,160,${a})`); lg.addColorStop(0.5, `rgba(240,170,80,${a / 2})`); lg.addColorStop(1, 'rgba(240,170,80,0)');
+    B.fillStyle = lg; B.beginPath(); B.moveTo(cx, cy);
+    B.lineTo(cx + Math.cos(ang - hw) * L, cy + Math.sin(ang - hw) * L);
+    B.lineTo(cx + Math.cos(ang + hw) * L, cy + Math.sin(ang + hw) * L);
+    B.closePath(); B.fill();
+  }
+  B.filter = 'blur(1.5px)';
+  for (let i = 0; i < 26; i++) {
+    const rad = 22 + rn(2.7 * i) * 56, x = rn(3.3 * i) * 1280 - 100 + 30 * Math.sin(0.25 * t + i);
+    const y = 1280 - ((rn(5.1 * i) * 1380 + (6 + rn(4.1 * i) * 10) * t) % 1380);
+    const a = (0.09 + 0.14 * rn(6.3 * i)) * on * (0.6 + 0.4 * Math.sin(0.8 * t + 2.1 * i));
+    B.fillStyle = `rgba(255,214,150,${a})`; B.beginPath(); B.arc(x, y, rad, 0, 7); B.fill();
+  }
+  B.filter = 'none';
+  X.setTransform(1, 0, 0, 1, 0, 0); X.globalAlpha = 1; X.filter = 'none';
+  X.globalCompositeOperation = 'source-over'; X.imageSmoothingEnabled = true;
+  X.drawImage(bgc, 0, 0, 1080, 1180);
+  X.globalCompositeOperation = 'lighter';
+  for (let i = 0; i < 90; i++) {
+    const sz = 1.2 + rn(4.4 * i) * 2, x = rn(7.7 * i) * 1080;
+    const y = 1280 - ((rn(8.9 * i) * 1380 + (18 + rn(1.9 * i) * 40) * t) % 1380);
+    const a = (0.5 + 0.5 * Math.sin(3 * t + 7 * i)) * Math.max(0, 1 - Math.hypot(x - cx, y - cy) / 700) * 0.8 * on;
+    X.fillStyle = `rgba(255,226,160,${a})`; X.fillRect(x, y, sz, sz);
+  }
+  X.globalCompositeOperation = 'source-over';
+  g = X.createRadialGradient(540, 440, 0.35 * 1180, 540, 440, 0.85 * 1180);
+  g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,0.42)');
+  X.fillStyle = g; X.fillRect(0, 0, 1080, 1180);
+}
+
+// ---------- cells ----------
+const cv = [0, 0, 0, 0];
+// precomputed colour strings (64 levels per channel) to avoid per-cell allocation
+const STR = new Array(262144);
+for (let i = 0; i < 262144; i++) STR[i] = 'rgb(' + (((i >> 12) & 63) * 4 + 2) + ',' + (((i >> 6) & 63) * 4 + 2) + ',' + ((i & 63) * 4 + 2) + ')';
+// Cell mosaic is written straight into a screen-sized pixel buffer (cost is bounded by the pixel count, at any zoom)
+const LAY = document.createElement('canvas'); LAY.width = 1080; LAY.height = 1180;
+const LX = LAY.getContext('2d');
+const LD = LX.createImageData(1080, 1180), L32 = new Uint32Array(LD.data.buffer);
+let MASKS = null;
+function masks() {
+  if (MASKS) return MASKS;
+  MASKS = [];
+  const c = document.createElement('canvas'); c.width = 48; c.height = 48;
+  const g = c.getContext('2d', { willReadFrequently: true });
+  for (let pi = 0; pi < P.length; pi++) {
+    g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, 48, 48);
+    g.scale(8, 8); g.font = '700 5px ' + MONO; g.textBaseline = 'middle'; g.fillStyle = '#fff';
+    g.fillText(P[pi] + P[(pi + 1) % P.length], 0.1, 3.6);
+    const d = g.getImageData(0, 0, 48, 48).data, m = new Float32Array(2304);
+    for (let i = 0; i < 2304; i++) m[i] = d[i * 4 + 3] / 255;
+    MASKS.push(m);
+  }
+  return MASKS;
+}
+function putCell(sx, sy, Z, pi, R, G, B, alpha, glow) {
+  const m = masks()[pi], iz = 1 / Z, s = 6 * Z;
+  const a1 = Math.round(alpha * 255), a2 = Math.round((1 - (1 - alpha) * (1 - alpha)) * 255);
+  const k2 = 0.84 + glow * 0.15, g2 = glow * 18, gt = 10 + glow * 50;
+  const c1r = Math.min(255, R * 0.62) | 0, c1g = Math.min(255, G * 0.62) | 0, c1b = Math.min(255, B * 0.62) | 0;
+  const c2r = Math.min(255, R * k2 + g2) | 0, c2g = Math.min(255, G * k2 + g2) | 0, c2b = Math.min(255, B * k2 + g2) | 0;
+  const ctr = Math.min(255, R * 1.12 + gt), ctg = Math.min(255, G * 1.12 + gt), ctb = Math.min(255, B * 1.12 + gt);
+  const xa = Math.max(0, Math.floor(sx)), xb = Math.min(1080, Math.ceil(sx + s));
+  const ya = Math.max(0, Math.floor(sy)), yb = Math.min(1180, Math.ceil(sy + s));
+  for (let py = ya; py < yb; py++) {
+    const v = (py + 0.5 - sy) * iz;
+    if (v < 0 || v >= 6) continue;
+    const vi = Math.min(47, (v * 8) | 0) * 48, vin = v < 5, row = py * 1080;
+    for (let px = xa; px < xb; px++) {
+      const u = (px + 0.5 - sx) * iz;
+      if (u < 0 || u >= 6) continue;
+      const inner = vin && u < 5;
+      let pr_ = inner ? c2r : c1r, pg = inner ? c2g : c1g, pb = inner ? c2b : c1b;
+      const cov = m[vi + Math.min(47, (u * 8) | 0)];
+      if (cov > 0) { pr_ += (ctr - pr_) * cov; pg += (ctg - pg) * cov; pb += (ctb - pb) * cov; }
+      L32[row + px] = ((inner ? a2 : a1) << 24) | ((pb | 0) << 16) | ((pg | 0) << 8) | (pr_ | 0);
+    }
+  }
+}
+const SPR = new Map();
+function sprite(pi, r4, g4, b4) {
+  const k = ((pi * 16 + r4) * 16 + g4) * 16 + b4;
+  let c = SPR.get(k);
+  if (!c) {
+    c = document.createElement('canvas'); c.width = 12; c.height = 12;
+    const g = c.getContext('2d');
+    g.scale(2, 2); g.font = '700 5px ' + MONO; g.textBaseline = 'middle';
+    g.fillStyle = `rgb(${r4 * 17},${g4 * 17},${b4 * 17})`;
+    g.fillText(P[pi] + P[(pi + 1) % P.length], 0.1, 3.6);
+    SPR.set(k, c);
+  }
+  return c;
+}
+function cells(t) {
+  bg(t);
+  const asm = t < ASM + 0.4;
+  const d = readMain(), id = asm ? idPass() : null;
+  const ze = zoom(t), Z = 1 + 4.4 * ze;
+  const fx = lerp(FOC.x, 540, ze), fy = lerp(FOC.y, 1180 * 0.46, ze);
+  const tx = fx - FOC.x * Z, ty = fy - FOC.y * Z;
+  const q0 = Math.max(0, Math.floor(-tx / (C * Z)) - 1), q1 = Math.min(COLS - 1, Math.ceil((1080 - tx) / (C * Z)));
+  const r0 = Math.max(0, Math.floor(-ty / (C * Z)) - 1), r1 = Math.min(ROWS - 1, Math.ceil((1180 - ty) / (C * Z)));
+  X.setTransform(Z, 0, 0, Z, tx, ty);
+  X.font = '700 5px ' + MONO; X.textBaseline = 'middle'; X.textAlign = 'left';
+  const fly = [], L = P.length;
+  const fast = true;
+  if (fast) L32.fill(0);
+  for (let r = r0; r <= r1; r++) for (let q = q0; q <= q1; q++) {
+    cellAvg(d, q, r, cv);
+    const A = cv[3];
+    if (A < 0.2) continue;
+    let reveal = 1, glow = 0, ar = 0;
+    if (asm) {
+      ar = field(q, r, matAt(id, q, r));
+      if (t < ar) { fly.push(q, r, ar, cv[0], cv[1], cv[2]); continue; }
+      reveal = ss(0, 0.6, t - ar); glow = 1 - pr(t, ar, ar + 0.6);
+    }
+    let R = 255 * Math.min(1, Math.pow(cv[0] / 255, 1.1) * 1.05), G = 255 * Math.min(1, Math.pow(cv[1] / 255, 1.1) * 1.05), B = 255 * Math.min(1, Math.pow(cv[2] / 255, 1.1) * 1.05);
+    const rm = (1 - ss(0.45, 0.95, A)) * 0.55;
+    R = Math.min(255, R + rm * 90); G = Math.min(255, G + rm * 62); B = Math.min(255, B + rm * 10);
+    const f = (k, a) => STR[((Math.min(255, R * k + a) >> 2) << 12) | ((Math.min(255, G * k + a) >> 2) << 6) | (Math.min(255, B * k + a) >> 2)];
+    const x = q * C, y = r * C;
+    if (fast) { putCell(tx + x * Z, ty + y * Z, Z, (q * 2 + r * 3) % L, R, G, B, ss(0.2, 0.55, A) * reveal, glow); continue; }
+    X.globalAlpha = ss(0.2, 0.55, A) * reveal;
+    X.fillStyle = f(0.62, 0); X.fillRect(x, y, C, C);
+    X.fillStyle = f(0.84 + glow * 0.15, glow * 18); X.fillRect(x, y, 5, 5);
+    const ta = 10 + glow * 50, pi = (q * 2 + r * 3) % L;
+    if (Z < 1.6) {
+      // cached 6x6 sprite of the glyph pair (colour quantised to 16 levels) is far cheaper than fillText
+      X.drawImage(sprite(pi, Math.min(255, R * 1.12 + ta) >> 4, Math.min(255, G * 1.12 + ta) >> 4, Math.min(255, B * 1.12 + ta) >> 4), x, y, C, C);
+    } else {
+      X.fillStyle = f(1.12, ta);
+      X.fillText(P[pi] + P[(pi + 1) % L], x + 0.1, y + 3.6);
+    }
+  }
+  // flying words
+  X.setTransform(1, 0, 0, 1, 0, 0);
+  LX.putImageData(LD, 0, 0); X.globalAlpha = 1; X.drawImage(LAY, 0, 0);
+  for (let k = 0; k < fly.length; k += 6) {
+    const q = fly[k], r = fly[k + 1], ar = fly[k + 2], ci = r * COLS + q;
+    const FL = (1.15 + rn(1.37 * ci) * 0.6) * 2.2, u = pr(t, ar - FL, ar);
+    if (u <= 0 || u >= 1) continue;
+    const ex = q * C + C / 2, ey = r * C + C / 2, ang = rn(3.3 * ci) * 2 * Math.PI, dd = 300 + rn(6.1 * ci) * 420;
+    const sx = ex + Math.cos(ang) * dd, sy = ey + Math.sin(ang) * dd * 0.85;
+    const kk = (rn(8.8 * ci) - 0.5) * 0.55;
+    const cx = (sx + ex) / 2 - (ey - sy) * kk, cy = (sy + ey) / 2 + (ex - sx) * kk;
+    const bz = v => { const w = 1 - v; return [w * w * sx + 2 * w * v * cx + v * v * ex, w * w * sy + 2 * w * v * cy + v * v * ey]; };
+    const [hx2, hy2] = bz(1 - Math.pow(1 - u, 3)), [tx2, ty2] = bz(1 - Math.pow(1 - Math.max(0, u - 0.14), 3));
+    const a = pr(u, 0, 0.2) * (1 - 0.6 * pr(u, 0.75, 1));
+    const rr = Math.min(255, fly[k + 3] * 1.15 + 26) | 0, gg = Math.min(255, fly[k + 4] * 1.15 + 26) | 0, bb = Math.min(255, fly[k + 5] * 1.15 + 26) | 0;
+    X.strokeStyle = `rgb(${rr},${gg},${bb})`; X.lineWidth = 1.1; X.globalAlpha = 0.22 * a;
+    X.beginPath(); X.moveTo(tx2, ty2); X.lineTo(hx2, hy2); X.stroke();
+    X.fillStyle = `rgb(${rr},${gg},${bb})`;
+    if (ci % 3 === 0) {
+      X.globalAlpha = 0.75 * a; X.font = '700 7px ' + MONO;
+      X.fillText(P[(q * 2 + r * 3) % L] + P[(q * 2 + 1 + r * 3) % L], hx2 - 14, hy2);
+    }
+    if (ci % 211 === 0) {
+      X.globalAlpha = 0.8 * a * (1 - pr(u, 0.55, 0.9)); X.font = `600 ${24 + rn(ci) * 14}px ${PROMPT}`;
+      X.fillStyle = '#ffe3ec'; X.fillText(MSG, hx2 - 40, hy2);
+    }
+  }
+  X.globalAlpha = 1;
+  // word counter
+  const ca = pr(t, 0.6, 1.2);
+  if (ca > 0) {
+    let n = TIMES.length;
+    if (t < ASM) { let lo = 0, hi = TIMES.length; while (lo < hi) { const m = (lo + hi) >> 1; if (TIMES[m] <= t) lo = m + 1; else hi = m; } n = lo; }
+    const num = n.toLocaleString('en-US');
+    X.globalAlpha = ca; X.textBaseline = 'alphabetic'; X.font = '700 40px ' + MONO; X.fillStyle = '#f2e9dc';
+    X.fillText(num, 56, 1150);
+    const w = X.measureText(num).width;
+    X.font = '500 22px ' + MONO; X.fillStyle = '#d8bd8a';
+    X.fillText('words \u00b7 ' + MSG, 56 + w + 16, 1150);
+    X.globalAlpha = 1; X.textBaseline = 'middle';
+  }
+  // floating label while zoomed
+  const kz = pr(t, 31.7, 35.0);
+  if (kz > 0 && kz < 1) {
+    X.globalAlpha = ss(0, 0.2, kz) * (1 - ss(0.75, 1, kz));
+    X.font = '600 104px ' + PROMPT; X.textAlign = 'center'; X.fillStyle = '#fff4f7';
+    X.shadowColor = 'rgba(255,170,200,.7)'; X.shadowBlur = 28;
+    X.fillText(MSG, lerp(700, 380, eio(kz)), 870);
+    X.shadowBlur = 0; X.shadowColor = 'transparent'; X.textAlign = 'left'; X.globalAlpha = 1;
+  }
+  // sparkles
+  const sa = pr(t, ASM - 0.6, ASM + 0.6);
+  if (sa > 0) for (let i = 0; i < 9; i++) {
+    const x = 40 + rn(3.3 * i) * 1000, y = 60 + rn(5.1 * i) * 1060;
+    X.globalAlpha = sa * (0.5 + 0.5 * Math.sin(1.3 * t + 2.7 * i));
+    X.strokeStyle = X.fillStyle = 'rgb(232,210,160)';
+    if (i % 3 === 2) { X.font = '700 14px ' + MONO; X.textAlign = 'center'; X.fillText('*', x, y + 4); X.textAlign = 'left'; }
+    else { X.lineWidth = 1.5; X.beginPath(); X.moveTo(x - 5, y); X.lineTo(x + 5, y); X.moveTo(x, y - 5); X.lineTo(x, y + 5); X.stroke(); }
+  }
+  X.globalAlpha = 1;
+}
+
+// ---------- code panel ----------
+const panel = document.getElementById('panel');
+const SRC = document.getElementById('main').textContent.replace(/^\s*\n/, '').replace(/\s+$/, '').split('\n');
+const ROWSC = []; let TOTAL = 0, INIT = 0;
+SRC.forEach((line, li) => {
+  let rest = line, first = true, used = 0;
+  const lead = (line.match(/^ */) || [''])[0].length, ind = ' '.repeat(lead + 4);
+  while (true) {
+    const mw = 64 - (first ? 0 : ind.length);
+    let cut = rest.length;
+    if (rest.length > mw) { const sp = rest.lastIndexOf(' ', mw - 1); cut = sp > 0 ? sp + 1 : mw; }
+    ROWSC.push({ s: TOTAL + used, text: rest.slice(0, cut), ind: first ? '' : ind, ln: first ? li + 1 : 0 });
+    used += cut; rest = rest.slice(cut); first = false;
+    if (!rest.length) break;
+  }
+  TOTAL += line.length + 3;
+  if (li < 13) INIT = TOTAL;
+});
+const KW = /^(const|let|var|function|return|if|else|for|while|new|import|from|of|in|true|false|null|typeof|await|async|break|continue|class)$/;
+const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+function hl(s) {
+  return s.replace(/(\/\/.*$)|("[^"]*"|'[^']*'|`[^`]*`)|(\b\d+\.?\d*\b)|([A-Za-z_$][\w$]*)(\()?|([{}()\[\];,.=+\-*\/<>?:!&|%^])|([^])/g,
+    (m, c, s2, n, w, par, p, o) => {
+      if (c) return '<span class="c">' + esc(c) + '</span>';
+      if (s2) return '<span class="s">' + esc(s2) + '</span>';
+      if (n) return '<span class="d">' + n + '</span>';
+      if (w) return KW.test(w) ? '<span class="k">' + w + '</span>' + (par ? '<span class="p">(</span>' : '')
+        : par ? '<span class="f">' + w + '</span><span class="p">(</span>' : w;
+      if (p) return '<span class="p">' + esc(p) + '</span>';
+      return esc(m);
+    });
+}
+let lastCode = -1;
+function code(t) {
+  if (t >= lastCode && t - lastCode < 0.07) return;
+  lastCode = t;
+  const n = Math.min(TOTAL, INIT + (TOTAL - INIT) / (DUR - 0.25) * t);
+  let hi = 0; while (hi < ROWSC.length && ROWSC[hi].s <= n) hi++;
+  const lo = Math.max(0, hi - 21);
+  let out = '';
+  for (let k = lo; k < hi; k++) {
+    const R = ROWSC[k], c = cl(n - R.s, 0, R.text.length), o = Math.min(1, (k - lo + 0.6) / 3.2);
+    out += `<div class="r" style="opacity:${o.toFixed(3)}"><span class="n">${R.ln || ''}</span>${R.ind}${hl(R.text.slice(0, c))}${k === hi - 1 ? '<span class="cur"></span>' : ''}</div>`;
+  }
+  panel.innerHTML = out;
+}
+
+// ---------- frame, controls ----------
+function frame(t) { update(t); cells(t); code(t); }
+const stage = document.getElementById('stage');
+document.getElementById('tag').textContent = CONFIG.name;
+function fit() {
+  const s = Math.min(innerWidth / 1080, innerHeight / 1920);
+  stage.style.left = (innerWidth - 1080 * s) / 2 + 'px'; stage.style.top = (innerHeight - 1920 * s) / 2 + 'px';
+  stage.style.transform = `scale(${s})`;
+}
+addEventListener('resize', fit); fit();
+
+let tc = 0, playing = false, last = 0;
+function loop(now) {
+  if (playing) { tc = (tc + (now - last) / 1000) % DUR; frame(tc); }
+  last = now; requestAnimationFrame(loop);
+}
+const boot = (async () => {
+  const fonts = ['400 22px "JetBrains Mono"', '500 27px "JetBrains Mono"', '500 22px "JetBrains Mono"', '700 5px "JetBrains Mono"', '700 7px "JetBrains Mono"', '700 14px "JetBrains Mono"', '700 40px "JetBrains Mono"', '600 24px Prompt', '600 104px Prompt'];
+  await Promise.all(fonts.map(f => document.fonts.load(f, 'i love u0123456789').catch(() => 0)));
+  await document.fonts.ready;
+  setup();
+  frame(0);
+  window.__ready = true;
+})();
+window.init = async () => { await boot; return { loopDuration: DUR }; };
+window.seek = t => { playing = false; tc = t; frame(t); };
+const qt = new URLSearchParams(location.search).get('t');
+boot.then(() => {
+  if (qt !== null && qt !== '' && !isNaN(parseFloat(qt))) { tc = parseFloat(qt); frame(tc); }
+  else { playing = true; last = performance.now(); }
+  requestAnimationFrame(loop);
+});
+addEventListener('pointerdown', () => { playing = !playing; last = performance.now(); });
+addEventListener('keydown', e => { if (e.key === 'r' || e.key === 'R') { tc = 0; frame(0); } });
+</script>
+</body>
+</html>
